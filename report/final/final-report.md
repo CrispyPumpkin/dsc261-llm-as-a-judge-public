@@ -4,14 +4,16 @@ DSC 261 · Responsible Data Science · Final report
 Haoxiang Qiu, Yuguo Du, Edith Gu, Lucia Si, Wenkai Kang
 
 ## Abstract
-An automated grader must judge an answer and communicate whether its own verdict should be trusted. We study these tasks on 400 math and medical exam questions using one locally hosted model served as qwen3.8-27b. A separate prompt permitting abstention deferred none of 280 test judgments. At a 75% retention target, plain-prompt confidence referred 13 of 21 medical grading errors in 54 cases, versus 8.1 errors expected at random. On math, most apparent gains disappeared after averaging over identical confidence scores. Thinking improved verdicts but increased output and sometimes yielded no usable answer. Replaying saved thinking-enabled verdicts on the 54 medical referrals corrected 12 errors and introduced two: 129 final judgments were correct, versus a random mean of 125.2 and central 95% range of 121-129. This policy used 37% more output tokens than same-count random review. The results show a limited medical prioritization signal, not a general advantage of confidence-guided review.
+Can a grader identify its own mistakes well enough to choose which answers deserve a second look? We tested one locally hosted model (qwen3.8-27b) on 400 math and medical exam questions. When given the option to abstain, it graded all 280 test cases and made 63 errors. Its confidence scores were more informative on the medical questions. At a 75% retention target, 54 medical cases went to review. They included 13 of 21 errors, compared with 8.1 expected under random selection. Substituting a saved thinking-enabled verdict on each of those cases raised the number correct from 119 to 129. Random selection averaged 125.2, with a central 95% range of 121–129, and the confidence policy used 37% more output tokens. On math, most of the apparent gain disappeared once we accounted for ties in confidence. The medical scores helped concentrate errors, although the improvement in final grades was within the range observed under random assignment.
+
+Project repository: https://github.com/CrispyPumpkin/dsc261_llm_as_a_judge_final
 
 ## 1 Introduction
-An automated grader may reject a correct answer with complete confidence. Reviewing everything sacrifices efficiency; reviewing arbitrary cases may miss errors that a useful score could locate. We ask whether the judge's least confident verdicts identify more mistakes than random selection under the same review workload.
+When only some grades can be checked, a confident mistake is easy to overlook. Can a language model tell us which of its own grades deserve a second look? We chose two tasks with different demands. On GSM8K the judge checks a numerical answer to a math word problem. On US MedQA it decides whether the proposed option is correct among five medical exam choices. Both datasets have official answer keys, so we can identify a grading error in either setting even when the judge reports high confidence.
 
-Four questions organize the study: will the judge voluntarily abstain; can its confidence prioritize errors; does switching selected cases to thinking-enabled judgments improve final decisions; and how much output does this require? Rubric and thinking ablations separate stronger grading from better error ranking. A model that rarely errs can be a strong grader while leaving little evidence about its ability to recognize mistakes.
+We gave the judge the option to abstain, then tested whether its lowest-confidence grades contained more errors than an equally large random sample. We varied the rubric and the thinking setting to see whether more accurate grades also came with more informative confidence scores. Finally, we counted how many grades a second pass corrected, how many new errors it introduced, and how many output tokens it used.
 
-![Study workflow from candidate construction to replay](../workflow-final.png)
+![Study workflow from candidate construction to replay](../workflow-review.png)
 Figure 1. The four-stage study. The final stage reuses independent saved judgments; no model receives its earlier verdict or the official key.
 
 ## 2 Related work
@@ -29,9 +31,9 @@ GSM8K wrong answers use a seeded choice among plus one, minus one, double and ha
 
 Development runs found 41 math and 13 medical grading errors per 100 candidates, enough to study error selection. A limited harder medical trial encountered repeated truncation. We kept the original datasets and excluded development items by source ID and normalized question hash. This prevents reuse of our pilot questions but cannot rule out training exposure. No judge generated candidates.
 
-**Unit of analysis.** Each test domain has 70 correct and 70 incorrect candidates. Four verdicts on the same question are repeated observations, not four independent questions. Reported confidence concerns the judge's own verdict: rejecting a wrong candidate is a correct judgment.
+**Unit of analysis.** Within each domain the test set contains 70 correct and 70 incorrect candidates. We use the question as the unit of comparison across prompts. Confidence measures how sure the model is of the grade it assigned.
 
-**Model and generation settings.** All reported experiments used one locally hosted model served under the identifier qwen3.8-27b, verified against the archived formal configuration and interface audit. The service identifier does not independently establish an upstream checkpoint revision. Formal calls used temperature 0, max_tokens 8192, concurrency one and no retries. The endpoint's enable_thinking setting controlled reasoning mode. We did not train or fine-tune a model. The release records these settings and the mapping from the normalized analysis alias local-llm to the served identifier.
+**Model and settings.** The local service identified the judge as qwen3.8-27b. We could verify the served identifier, but not the upstream weight revision. Each call ran at temperature 0 with an 8,192-token output limit, one request at a time and no retries. We toggled the service’s thinking setting and kept the model fixed throughout.
 
 | Condition | Thinking | Rubric |
 | --- | --- | --- |
@@ -40,7 +42,7 @@ Development runs found 41 math and 13 medical grading errors per 100 candidates,
 | C3: thinking | On | No |
 | C4: both | On | Yes |
 
-The rubric asks the judge to solve independently, check units and constraints, then compare its answer with the candidate. Every call returns a binary verdict and confidence in that verdict. Across four conditions and 400 candidates, 1,586 of 1,600 calls were valid. Fourteen medical thinking-enabled calls reached the output limit: eight calibration and six test calls. They are incomplete outputs, not deliberate abstentions. Exact prompts accompany the release.
+The rubric asks the judge to solve independently, check units and constraints, then compare its answer with the candidate. Each prompt requested a binary verdict and confidence in that verdict. Across four conditions and 400 candidates, 1,586 of 1,600 calls were valid. Fourteen medical thinking-enabled calls reached the output limit: eight calibration and six test calls. They are incomplete outputs, not deliberate abstentions. Exact prompts accompany the release.
 
 ## 4 Direct abstention
 With thinking off, a separate plain prompt allowed Correct, Incorrect or Abstain. The model graded all 280 test cases, making 41 math and 22 medical errors: 48 false acceptances and 15 false rejections. None was referred for review. This result describes one prompt and sample, not an inability ever to abstain. Matching other policies to zero referrals would select no useful subsets, so the following analysis uses the separate binary-verdict confidence runs.
@@ -50,7 +52,7 @@ For each domain and prompt, we used the calibration scores to set a cutoff for e
 
 These percentages are calibration targets, not probability thresholds or enforced test quotas. The medical 75% policy neither accepts scores above 0.75 nor reselects the top 105 test items. It applies a rule fixed on separate questions; random selection therefore matches the actual retained count.
 
-![Retained error versus actual coverage in both domains](../risk-coverage.png)
+![Retained error versus actual coverage in both domains](selection-risk.png)
 
 Figure 2. Plain prompt, thinking off. Points show frozen confidence rules and labels show their calibration targets. Dashed lines give the exact matched random expectation. A lower point at the same horizontal position means fewer errors for the same number of reviews.
 
@@ -104,7 +106,7 @@ Brier score averages (confidence minus outcome) squared, where outcome is 1 for 
 Output is mean API-reported completion tokens per attempted call; time is the median client-observed latency on this service. Each row covers 140 attempts. Valid accuracy and Brier exclude incomplete calls; resources include them. Medical thinking increased mean output from 17 to 1,255 tokens and median latency from 0.25 to 2.78 seconds. These times are not hardware-independent speed comparisons.
 
 ## 7 Which judgments benefit from a second pass?
-We reconstructed a two-stage workflow offline from existing records on the same 140 test cases per domain. This is paired replay, not a new inference run or a self-correction prompt. The first pass issues a verdict with thinking disabled. A case excluded by its frozen retention rule receives the independent thinking-enabled verdict on that same candidate. Both calls use the same rubric setting (C1 to C3 without a rubric, C2 to C4 with one). When the second output is incomplete, the workflow keeps the usable first verdict and charges the second call's tokens. Each case therefore has one final decision. No model saw its earlier judgment. The second verdict was generated independently with the same question and candidate; the workflow merely selects which saved verdict becomes final.
+For each test question we already had two independent judgments with the same rubric setting, one with thinking off and one with thinking on. We used the former as the first grade. If it fell outside the retention rule, we substituted the saved thinking-enabled grade for that question (C1 to C3, or C2 to C4). If the second call had been cut short, we kept the first grade and counted both calls’ output tokens. Each question ended with one grade. The second call had seen the same question and candidate, with no access to the earlier verdict.
 
 **Random assignment.** For a policy that switches k cases, every k-subset of the 140 is equally likely in the comparison. Each item contributes +1 if switching corrects a mistake, -1 if it introduces one, or 0 otherwise. We count subsets with each possible number of gains and losses to obtain the exact distribution of final correct counts. The mean and the 2.5th and 97.5th percentiles describe assignment variability on these fixed items. The twelve comparisons reuse cases and are descriptive. They do not quantify variation across new cohorts or model runs.
 
@@ -164,11 +166,13 @@ All 54 medical referrals had confidence 0.95: 13 were errors and 41 were sound j
 
 ## 9 Findings, limits and reproducibility
 
-**Findings.** Medical confidence concentrated some grading errors into a fixed-size queue. Thinking substantially improved judgments. Selective medical replay exceeded the random mean in all six comparisons, but remained inside the central random ranges and used 32-56% more output tokens. Math confidence had little ordering resolution; fixed tie choices accounted for much of its apparent benefit. Better grading and better error prioritization are distinct achievements.
+**Findings.** When the judge could abstain, it graded all 280 test cases and made 63 mistakes. Under the plain math prompt, 136 of 140 grades shared the highest confidence score, leaving little basis for choosing which to review. On medical questions, confidence helped us decide where to look. At the 75% retention target, the 54 grades flagged by the plain prompt contained 13 of the 21 errors, compared with 8.1 expected at random. Yet all 54 had the same confidence score, and eight errors lay outside that group.
+
+Enabling thinking improved grading accuracy in both domains. Choosing which grades to revisit was harder. Across all six medical comparisons, reviewing the lowest-confidence grades yielded more correct verdicts than random review on average. All six totals fell within the central 95% ranges for random selection. Reviewing by confidence used 32–56% more output tokens for the same number of cases. In the 54-case example, selective review produced 129 correct grades using 95,815 output tokens. Enabling thinking on every case produced 133 using 175,719 tokens. A reviewer could use those scores to flag a group of medical cases, but would still have to check each grade to learn which ones were wrong.
 
 **Limits.** Evidence covers one served model, balanced constructed candidates and official answer keys. The domains differ in format and error construction, so their contrast is not a pure domain effect. Training exposure is unknown. Zero voluntary abstentions apply to one prompt and sample. The bootstrap intervals hold the calibration rule fixed; random ranges describe assignments of these existing cases, not new cohorts or repeated model runs. We measured neither human corrections nor clinical outcomes. Replication on fresh cases and another verified model, with policies fixed beforehand, would test generality.
 
-**Reproducibility.** The public repository provides prompts, model provenance, locked inclusion flags, saved verdicts, 24 coverage comparisons, 12 paired replays and resource fields from 1,120 scheduled test calls. Offline replay reconstructs tables and reports without model access. The instructor ZIP adds source questions, constructed candidates and recorded final response text so the cohort and joins can be checked. Regenerating model outputs is a separate step requiring access to the original served system; even temperature 0 does not establish that new calls will be identical. Codex assisted with implementation, analysis, record checks and drafting.
+**Code and data.** The repository contains the prompts, model settings, recorded verdicts and code for all 24 retention comparisons and 12 second-pass comparisons. The instructor archive pairs the original questions and candidates with the saved response text, including incomplete calls. Readers can recalculate the reported results without model access. Generating new responses requires the original service. Codex assisted with implementation, analysis, record checks and drafting.
 
 ## References
 
